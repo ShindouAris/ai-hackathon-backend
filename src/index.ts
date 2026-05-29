@@ -15,7 +15,7 @@ const app = new Elysia()
   .get("/", () => ({
     name: "GalaxyLearn AI Backend",
     version: "1.0.0",
-    endpoints: ["/ai/question", "/ai/explain", "/ai/hint"],
+    endpoints: ["/ai/question", "/ai/explain", "/ai/hint", "/ai/chat"],
   }))
   .get("/health", () => ({ ok: true, ts: Date.now() }))
   .use(aiModule)

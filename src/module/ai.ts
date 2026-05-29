@@ -129,4 +129,42 @@ Yêu cầu:
         attempt: t.Optional(t.Number({ minimum: 1, maximum: 3 })),
       }),
     }
+  )
+  .post(
+    "/chat",
+    ({ body }) => {
+      const { messages } = body;
+
+      const result = streamText({
+        model: gateway(MODEL),
+        system: `${SYSTEM_PROMPT}
+
+Bạn đang trò chuyện trực tiếp với người học ở màn hình chính (bản đồ ngân hà toán học).
+- Trả lời câu hỏi toán học, gợi ý chiến lược chinh phục các hành tinh, hoặc trò chuyện ngắn về toán.
+- Nếu người học hỏi câu không liên quan toán/học tập, nhẹ nhàng kéo về chủ đề.
+- Có thể dùng emoji không gian (🚀, 🛰️, 🌌, ⭐) để giữ tinh thần "phi hành đoàn".
+- 2-6 dòng cho mỗi câu trả lời, ngắn gọn nhưng đủ ý.`,
+        messages: messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        temperature: 0.7,
+      });
+
+      return result.toTextStreamResponse();
+    },
+    {
+      body: t.Object({
+        messages: t.Array(
+          t.Object({
+            role: t.Union([
+              t.Literal("user"),
+              t.Literal("assistant"),
+              t.Literal("system"),
+            ]),
+            content: t.String(),
+          })
+        ),
+      }),
+    }
   );
