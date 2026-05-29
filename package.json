@@ -6,7 +6,15 @@
     "dev": "bun run --watch src/index.ts"
   },
   "dependencies": {
-    "elysia": "latest"
+    "@ai-sdk/gateway": "^3.0.121",
+    "@elysiajs/cors": "^1.4.2",
+    "@types/node": "^25.9.1",
+    "ai": "^6.0.193",
+    "dotenv": "^17.4.2",
+    "elysia": "latest",
+    "tsx": "^4.22.3",
+    "typescript": "^6.0.3",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "bun-types": "latest"
