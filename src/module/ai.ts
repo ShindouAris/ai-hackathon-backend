@@ -1,15 +1,36 @@
 import { Elysia, t } from "elysia";
 import { streamText, generateText, Output } from "ai";
-import { gateway } from "@ai-sdk/gateway";
+import {createDeepSeek} from "@ai-sdk/deepseek"
+// import { gateway } from "@ai-sdk/gateway";
 import { z } from "zod";
 
-const MODEL = "deepseek/deepseek-v3.2";
-
-const SYSTEM_PROMPT = `Bạn là "Trợ lý Không gian AI" của GalaxyLearn 2030, một trợ lý toán học thân thiện cho sinh viên đại học Việt Nam.
+const MODEL = "deepseek-v4-flash";
+const gateway = createDeepSeek({
+  apiKey: process.env.DEEPSEEK_API_KEY!,
+});
+const BASE_PERSONA = `Bạn là "Trợ lý Không gian AI" của GalaxyLearn 2030, một trợ lý toán học thân thiện cho sinh viên đại học Việt Nam.
 - Luôn trả lời bằng tiếng Việt, ngắn gọn, dễ hiểu.
 - Dùng ký hiệu toán Unicode (∫, π, √, ², ³, Δ, …) thay LaTeX khi có thể.
 - Giọng văn ấm áp, khích lệ, dùng phong cách "chỉ huy phi hành đoàn".
 - Tránh dài dòng. Trả lời tập trung vào vấn đề.`;
+
+function sanitizeName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[\r\n\t]+/g, " ").trim().slice(0, 40);
+  if (!cleaned) return null;
+  return cleaned;
+}
+
+function personaFor(name: string | null | undefined): string {
+  const safe = sanitizeName(name);
+  if (!safe) return BASE_PERSONA;
+  return `${BASE_PERSONA}
+
+NGƯỜI HỌC tên là "${safe}". Hãy:
+- Xưng hô thân mật bằng tên (ví dụ: "Chỉ huy ${safe}", "${safe} ơi", "Phi hành gia ${safe}") nhưng KHÔNG lạm dụng — chỉ dùng 1-2 lần mỗi câu trả lời, đặt tự nhiên ở đầu hoặc cuối.
+- Tránh nhắc tên ở mọi câu, không gọi tên 3 lần liên tiếp trong cùng đoạn.
+- Giữ giọng thân thiện, cá nhân hoá, như đang nói chuyện trực tiếp.`;
+}
 
 const QuestionSchema = z.object({
   question: z.string().describe("Câu hỏi trắc nghiệm bằng tiếng Việt"),
@@ -17,6 +38,8 @@ const QuestionSchema = z.object({
   correctIndex: z.number().int().min(0).max(3).describe("Chỉ số phương án đúng (0-3)"),
   explanation: z.string().describe("Giải thích lời giải chi tiết, bằng tiếng Việt"),
 });
+
+const userNameSchema = t.Optional(t.Nullable(t.String({ maxLength: 60 })));
 
 export const aiModule = new Elysia({ prefix: "/ai" })
   .post(
@@ -27,7 +50,7 @@ export const aiModule = new Elysia({ prefix: "/ai" })
       const { output: object } = await generateText({
         model: gateway(MODEL),
         output: Output.object({ schema: QuestionSchema }),
-        system: SYSTEM_PROMPT,
+        system: BASE_PERSONA,
         prompt: `Tạo một câu hỏi trắc nghiệm toán học mới về chủ đề: "${topic}".
 Độ khó: ${difficulty}/8 (1 là dễ nhất, 8 là khó nhất, dành cho sinh viên đại học).
 Yêu cầu:
@@ -51,15 +74,28 @@ ${avoid && avoid.length ? `- KHÔNG được trùng lặp với các câu hỏi 
   .post(
     "/explain",
     ({ body }) => {
-      const { question, options, correctIndex, userAnswerIndex } = body;
+      const { question, options, correctIndex, userAnswerIndex, userName, hideAnswer } = body;
       const correct = options[correctIndex];
       const userAnswer = userAnswerIndex != null ? options[userAnswerIndex] : null;
       const isCorrect = userAnswerIndex === correctIndex;
+      const safeName = sanitizeName(userName);
+      const shouldHide = hideAnswer === true && !isCorrect;
 
-      const result = streamText({
-        model: gateway(MODEL),
-        system: SYSTEM_PROMPT,
-        prompt: `Hãy giải thích chi tiết câu hỏi toán học sau cho người học:
+      const prompt = shouldHide
+        ? `Người học${safeName ? ` (tên: ${safeName})` : ""} vừa trả lời SAI câu hỏi sau và muốn THỬ LẠI. KHÔNG được tiết lộ đáp án đúng.
+
+Câu hỏi: ${question}
+Các phương án:
+${options.map((o, i) => `  ${String.fromCharCode(65 + i)}. ${o}`).join("\n")}
+${userAnswer ? `Người học đã chọn (sai): "${userAnswer}".` : ""}
+
+Yêu cầu:
+- TUYỆT ĐỐI KHÔNG được nói/viết lại đáp án đúng, không ám chỉ trực tiếp phương án nào đúng.
+- Phân tích vì sao "${userAnswer ?? 'lựa chọn đó'}" sai (lỗi khái niệm, lỗi tính toán, hiểu nhầm…).
+- Gợi ý hướng tư duy / công thức / định lý cần dùng để tự tìm ra đáp án đúng.
+- 4-6 dòng, ngắn gọn, khích lệ người học thử lại.
+- Kết thúc bằng câu khích lệ, KHÔNG kết bằng đáp án.`
+        : `Hãy giải thích chi tiết câu hỏi toán học sau cho người học${safeName ? ` (tên: ${safeName})` : ""}:
 
 Câu hỏi: ${question}
 Các phương án:
@@ -71,7 +107,12 @@ Yêu cầu:
 - Nêu rõ tại sao đáp án đúng là đúng (công thức, định lý, từng bước).
 ${!isCorrect && userAnswer ? `- Chỉ ra cụ thể tại sao "${userAnswer}" lại sai và sai ở đâu.` : ""}
 - Trình bày 4-7 dòng, ngắn gọn nhưng đầy đủ.
-- Kết thúc bằng một mẹo nhớ ngắn (nếu có).`,
+- Kết thúc bằng một mẹo nhớ ngắn (nếu có).`;
+
+      const result = streamText({
+        model: gateway(MODEL),
+        system: personaFor(userName),
+        prompt,
         temperature: 0.5,
       });
 
@@ -83,13 +124,15 @@ ${!isCorrect && userAnswer ? `- Chỉ ra cụ thể tại sao "${userAnswer}" l�
         options: t.Array(t.String()),
         correctIndex: t.Number(),
         userAnswerIndex: t.Optional(t.Nullable(t.Number())),
+        userName: userNameSchema,
+        hideAnswer: t.Optional(t.Boolean()),
       }),
     }
   )
   .post(
     "/hint",
     ({ body }) => {
-      const { question, options, correctIndex, userAnswerIndex, attempt } = body;
+      const { question, options, correctIndex, userAnswerIndex, attempt, userName } = body;
       const userAnswer = userAnswerIndex != null ? options[userAnswerIndex] : null;
       const level = Math.min(attempt ?? 1, 3);
 
@@ -101,7 +144,7 @@ ${!isCorrect && userAnswer ? `- Chỉ ra cụ thể tại sao "${userAnswer}" l�
 
       const result = streamText({
         model: gateway(MODEL),
-        system: SYSTEM_PROMPT,
+        system: personaFor(userName),
         prompt: `Người học đang KẸT ở câu hỏi sau và cần CỨU CÁNH (hint):
 
 Câu hỏi: ${question}
@@ -127,17 +170,18 @@ Yêu cầu:
         correctIndex: t.Number(),
         userAnswerIndex: t.Optional(t.Nullable(t.Number())),
         attempt: t.Optional(t.Number({ minimum: 1, maximum: 3 })),
+        userName: userNameSchema,
       }),
     }
   )
   .post(
     "/chat",
     ({ body }) => {
-      const { messages } = body;
+      const { messages, userName } = body;
 
       const result = streamText({
         model: gateway(MODEL),
-        system: `${SYSTEM_PROMPT}
+        system: `${personaFor(userName)}
 
 Bạn đang trò chuyện trực tiếp với người học ở màn hình chính (bản đồ ngân hà toán học).
 - Trả lời câu hỏi toán học, gợi ý chiến lược chinh phục các hành tinh, hoặc trò chuyện ngắn về toán.
@@ -165,6 +209,7 @@ Bạn đang trò chuyện trực tiếp với người học ở màn hình chí
             content: t.String(),
           })
         ),
+        userName: userNameSchema,
       }),
     }
   );
